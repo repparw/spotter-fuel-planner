@@ -44,10 +44,8 @@ class ApiTests(SimpleTestCase):
         self.fetch = self.enterContext(patch("planner.routing.urlopen"))
         self.fetch.return_value = BytesIO(json.dumps(payload()).encode())
         self.enterContext(patch("planner.routing._next_request", 0))
-        routing._fetch.cache_clear()
         plan.corridor.cache_clear()
         self.addCleanup(plan.corridor.cache_clear)
-        self.addCleanup(routing._fetch.cache_clear)
 
     def get(self, **overrides):
         return self.client.get("/api/route", {**ARGS, **overrides})
@@ -91,6 +89,7 @@ class ApiTests(SimpleTestCase):
         r = self.get()
         self.assertEqual(r.status_code, 422)
         self.assertEqual(r.json()["to_mile"], 500.002)
+        self.assertEqual((r.json()["from_mile"], r.json()["available_miles"]), (0, 500))
 
     def test_bad_input_never_calls_router(self):
         for changes in [{"start": ""}, {"start": "Toronto, ON"}, {"finish": "12345"},
@@ -128,6 +127,14 @@ class ApiTests(SimpleTestCase):
         self.fetch.return_value = BytesIO(json.dumps(p).encode())
         self.assertEqual(self.get().status_code, 502)
 
+    def test_snapped_origin_cannot_hide_another_offer_at_the_same_mile(self):
+        postal = POSTAL + "US\t12346\tTwin\tTest\tTX\tcounty\t0\t\t\t30.01\t-100\t4\n"
+        prices = PRICES + "7,Twin pump,Road,Twin,TX,20,5.00\n"
+        data = Catalog(StringIO(postal), StringIO(prices))
+        road = Route([[-100.01, 30], [-99.01, 30]], [0, 60])
+        offers = project(road, data, (data.locate("12345"),))
+        self.assertEqual(offers[600][0].opis, "7")
+
     def test_catalog_and_nearest_segment(self):
         c = self.catalog
         self.assertEqual((c.foreign, c.unmatched, c.matched, len(c.stations)), (1, 1, 4, 3))
@@ -135,6 +142,6 @@ class ApiTests(SimpleTestCase):
         # The route passes Beta twice. The second segment is closer.
         road = Route([[-100, 30.02], [-90, 30.02], [-90, 30], [-90, 30], [-100, 30]],
                      [0, 600, 602, 602, 1202])
-        offers = project(road, c.grid)
+        offers = project(road, c)
         self.assertEqual(list(offers), [902000])
         self.assertEqual(offers[902000][0].name, "Save & Go")

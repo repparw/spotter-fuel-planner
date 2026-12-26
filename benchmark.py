@@ -49,7 +49,6 @@ def main():
     with patch.object(routing, "urlopen", side_effect=lambda *a, **kw: BytesIO(raw)) as router:
         for i in range(8):
             plan.corridor.cache_clear()
-            routing._fetch.cache_clear()
             routing._next_request = 0  # mocked transport only
             for mode, samples in times.items():
                 t = perf_counter()

@@ -4,9 +4,8 @@ import math
 import os
 import time
 from dataclasses import dataclass
-from functools import lru_cache
-from threading import Lock
-from urllib.error import HTTPError, URLError
+from itertools import accumulate
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 BASE = os.getenv("OSRM_URL", "https://routing.openstreetmap.de/routed-car").rstrip("/")
@@ -38,11 +37,9 @@ def decode(payload):
     for lon, lat in points:
         if not -180 <= lon <= 180 or not -90 <= lat <= 90:
             raise ValueError("Invalid coordinates")
-    miles = [0.0]
-    for length in lengths:
-        if not math.isfinite(length) or length < 0:
-            raise ValueError("Invalid distance")
-        miles.append(miles[-1] + length / METERS_PER_MILE)
+    if any(not math.isfinite(length) or length < 0 for length in lengths):
+        raise ValueError("Invalid distance")
+    miles = list(accumulate((length / METERS_PER_MILE for length in lengths), initial=0.0))
     total = route["distance"] / METERS_PER_MILE
     if total < .001:
         raise RoutingError("Endpoints map to the same road position", 422)
@@ -51,12 +48,10 @@ def decode(payload):
     return Route(points, [m * total / miles[-1] for m in miles])
 
 
-_lock = Lock()
 _next_request = 0.0
 
 
-@lru_cache(maxsize=12)
-def _fetch(start, finish):
+def route(start, finish):
     global _next_request
     if time.monotonic() < _next_request:
         raise RoutingError("Please wait one second before another route", 429)
@@ -77,11 +72,5 @@ def _fetch(start, finish):
             return decode(json.loads(response.read(16 * 1024 * 1024)))
     except TimeoutError as error:
         raise RoutingError("Router timed out", 504) from error
-    except (URLError, OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, ZeroDivisionError) as error:
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, ZeroDivisionError) as error:
         raise RoutingError("Routing service unavailable or invalid response") from error
-
-
-def route(start, finish):
-    # Lock outside the cache so concurrent requests for the same trip coalesce.
-    with _lock:
-        return _fetch(start, finish)

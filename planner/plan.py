@@ -1,10 +1,13 @@
 """Compose the road geometry, price estimates and exact fixed-route solution."""
 from decimal import Decimal, ROUND_HALF_UP
 from functools import lru_cache
+from threading import Lock
 
 from .fuel import PER_GALLON, optimize
 from .places import CORRIDOR, catalog, nearest, project
 from .routing import route
+
+_lock = Lock()
 
 
 def usd(amount):
@@ -14,25 +17,25 @@ def usd(amount):
 @lru_cache(maxsize=12)
 def corridor(start, finish):
     road = route(start, finish)
-    offers = project(road, catalog().grid)
-    # City centers can be slightly displaced from the snapped road endpoints.
-    offers = {p: row for p, row in offers.items() if row[0].xy not in (start, finish)}
-    return road, offers
+    data = catalog()
+    offers = project(road, data, (start, finish))
+    return road, offers, nearest(start, data.stations)
 
 
 def plan(start, finish, initial=0, origin_price=None):
-    road, stations = corridor(start, finish)
+    # Serialize cache misses, including simultaneous requests for the same route.
+    with _lock:
+        road, stations, (proxy, gap) = corridor(start, finish)
     distance = round(road.miles[-1] * 1000)
     origin = {"source": "user"}
     if origin_price is None:
-        proxy, gap = nearest(start, catalog().stations)
         origin_price = proxy.price
         origin = {"source": "estimated from nearest listed city", "proxy_city": f"{proxy.city}, {proxy.state}",
                   "proxy_opis": proxy.opis, "proxy_miles": round(gap, 2)}
     origin["usd_per_gallon"] = str(origin_price)
-    prices = {p: s.price for p, (s, _, _) in stations.items()}
+    prices = {pos: s.price for pos, (s, _, _) in stations.items()}
     prices[0] = origin_price
-    purchases = optimize(distance, list(prices.items()), initial)
+    purchases = optimize(distance, prices.items(), initial)
 
     stops = []
     cost = Decimal(0)
