@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ start }} to {{ finish }} · Fuel plan</title>
+<style>
+*{box-sizing:border-box}
+body{background:#f5f4ef;color:#173c39;font:16px/1.5 system-ui,sans-serif;margin:auto;padding:3vw;max-width:1440px}
+header,.stats,.row,main{display:flex;gap:20px;justify-content:space-between}
+header,.row{align-items:center}header{border-bottom:1px solid #bdd1c6;padding-bottom:16px}
+header strong{letter-spacing:.16em;font-size:13px}a{color:#10615b;text-underline-offset:3px}
+h1{font-size:clamp(26px,3.4vw,50px);letter-spacing:-.045em;line-height:1.2;margin:26px 0}
+.stats{flex-wrap:wrap;margin-bottom:24px;justify-content:flex-start;gap:1rem 5vw}
+small,footer,.note{color:#49645d;font-size:14px}
+.stats b{display:block;font-size:26px;font-variant-numeric:tabular-nums}
+figure{margin:0;flex:1;min-width:0}svg{display:block;width:100%;border-radius:16px;background:#d9eaec}
+aside{width:340px;background:white;border:1px solid #d5dfda;border-radius:16px;padding:0 20px;align-self:flex-start}
+section{padding:15px 0;border-top:1px solid #dce4df;overflow-wrap:anywhere}
+h2{font-size:18px}p{margin:5px 0}.tag{color:#a34515;font-weight:700;font-size:14px}
+footer{margin-top:26px;line-height:1.8}.note{margin:12px 0}
+@media(max-width:850px){main{display:block}aside{width:100%}.stats b{font-size:20px}}
+</style>
+<header><strong>FUEL PLAN &nbsp; / &nbsp; USA</strong><a href="{{ json_url }}">View JSON ↗</a></header>
+<h1>{{ start }} → {{ finish }}</h1>
+<div class="stats">
+<div><small>Road distance</small><b>{{ distance_miles|floatformat:1 }} mi</b></div>
+<div><small>Fuel used</small><b>{{ gallons_used|floatformat:2 }} gal</b></div>
+<div><small>En route stops</small><b>{{ stops|length }}</b></div>
+<div><small>Estimated purchases</small><b>${{ total_cost_usd }}</b></div>
+</div>
+<main>
+<figure>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 560" role="img" aria-label="Route from A, {{ start }}, to B, {{ finish }}, with numbered fuel stops">
+{% for line in borders %}<polygon points="{{ line }}" fill="#e9efe4" stroke="#b7cbbb" stroke-width="1.5"/>{% endfor %}
+{% for state,x,y in labels %}<text x="{{ x }}" y="{{ y }}" fill="#879f94" font-size="17" letter-spacing="3" text-anchor="middle">{{ state }}</text>{% endfor %}
+<g fill="none" stroke-linejoin="round" stroke-linecap="round">
+<polyline points="{{ route_line }}" stroke="#fff" stroke-width="10"/>
+<polyline points="{{ route_line }}" stroke="#00786a" stroke-width="5"/>
+</g>
+{% for label,x,y,a,b in markers %}{% if x != a or y != b %}
+<line x1="{{ x }}" y1="{{ y }}" x2="{{ a }}" y2="{{ b }}" stroke="#913e17" stroke-width="1.8"/>
+<circle cx="{{ x }}" cy="{{ y }}" r="4" fill="#b84a14" stroke="white"/>
+{% endif %}{% endfor %}
+{% for label,x,y,a,b in markers %}<g transform="translate({{ a }},{{ b }})">
+<circle r="16" fill="{% if label == 'A' or label == 'B' %}#153e3a{% else %}#b84a14{% endif %}" stroke="white" stroke-width="3"/>
+<text y="6" text-anchor="middle" fill="white" font-size="17" font-weight="bold">{{ label }}</text>
+</g>{% endfor %}
+</svg>
+<figcaption class="note">A &nbsp; {{ start }} &nbsp; → &nbsp; B &nbsp; {{ finish }} · North up. Markers show city estimates projected onto the route. Check real pump locations and detours before driving.</figcaption>
+</figure>
+<aside>
+<h2>Purchase plan</h2>
+<section>
+<div class="row"><strong>At departure</strong><b>${{ origin_purchase.cost_usd }}</b></div>
+<p>{{ initial_gallons }} gal prepaid · Buy {{ origin_purchase.gallons }} gal</p>
+{% if origin_purchase.gallons %}<small>At ${{ origin_purchase.usd_per_gallon }} per gal.
+{% if origin_purchase.proxy_city %}Price estimate from {{ origin_purchase.proxy_city }}, {{ origin_purchase.proxy_miles }} mi away. No trip to this station is assumed.{% else %}User-supplied price.{% endif %}</small>{% endif %}
+</section>
+{% for stop in stops %}
+<section>
+<div class="row"><span class="tag">{{ forloop.counter }} &nbsp; MILE {{ stop.mile|floatformat:1 }}</span><b>${{ stop.cost_usd }}</b></div>
+<p><strong>{{ stop.name }}</strong></p>
+<small>{{ stop.address }} · {{ stop.city }}, {{ stop.state }}</small>
+<p>{{ stop.gallons }} gal × ${{ stop.usd_per_gallon }}</p>
+</section>
+{% empty %}<section>No additional stop needed.</section>{% endfor %}
+<section><strong>At arrival</strong> · {{ remaining_gallons }} gal left</section>
+</aside>
+</main>
+<footer>Routing by OSRM / FOSSGIS · Data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>
+(<a href="https://opendatacommons.org/licenses/odbl/index.html">ODbL</a>) · <a href="https://www.openstreetmap.org/fixthemap">Fix the map</a>
+<br>City and ZIP estimates from <a href="https://www.geonames.org/">GeoNames</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>) · State outlines by Natural Earth</footer>
+</html>
