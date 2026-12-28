@@ -3,9 +3,9 @@ from decimal import Decimal, ROUND_HALF_UP
 from functools import lru_cache
 from threading import Lock
 
-from .fuel import PER_GALLON, optimize
+from .fuel import PER_GALLON, Unreachable, optimize
 from .places import CORRIDOR, catalog, nearest, project
-from .routing import route
+from .routing import routes
 
 _lock = Lock()
 
@@ -15,17 +15,35 @@ def usd(amount):
 
 
 @lru_cache(maxsize=12)
-def corridor(start, finish):
-    road = route(start, finish)
+def corridor(start, finish, alternatives=False):
+    roads = routes(start, finish, alternatives)
     data = catalog()
-    offers = project(road, data, (start, finish))
-    return road, offers, nearest(start, data.stations)
+    candidates = [(road, project(road, data, (start, finish))) for road in roads]
+    return candidates, nearest(start, data.stations)
 
 
-def plan(start, finish, initial=0, origin_price=None):
-    # Serialize cache misses, including simultaneous requests for the same route.
+def plans(start, finish, initial=0, origin_price=None, alternatives=False):
+    # Simultaneous requests for the same pair share one cache miss.
     with _lock:
-        road, stations, (proxy, gap) = corridor(start, finish)
+        candidates, origin = corridor(start, finish, alternatives)
+    feasible = []
+    for road, stations in candidates:
+        try:
+            result, cost = price_route(road, stations, origin, initial, origin_price)
+        except Unreachable as exc:
+            gap = exc
+            continue
+        if not any(road.points == other.points for _, _, other in feasible):
+            feasible.append((cost, result, road))
+    if not feasible:
+        raise gap
+    # Rank before cent rounding. Retain OSRM order on ties.
+    feasible.sort(key=lambda item: item[0])
+    return [(result, road) for _, result, road in feasible[:3]]
+
+
+def price_route(road, stations, origin_estimate, initial, origin_price):
+    proxy, gap = origin_estimate
     distance = round(road.miles[-1] * 1000)
     origin = {"source": "user"}
     if origin_price is None:
@@ -72,4 +90,4 @@ def plan(start, finish, initial=0, origin_price=None):
                         "copyright": "https://www.openstreetmap.org/copyright",
                         "fix_map": "https://www.openstreetmap.org/fixthemap",
                         "locations": "GeoNames (CC BY 4.0) https://www.geonames.org/"},
-    }, road
+    }, cost

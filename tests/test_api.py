@@ -73,6 +73,47 @@ class ApiTests(SimpleTestCase):
         request = self.fetch.call_args.args[0]
         self.assertIn("-100.000000,30.000000;-90.000000,30.000000", request.full_url)
         self.assertIn("annotations=distance", request.full_url)
+        self.assertNotIn("alternatives", request.full_url)
+        self.assertNotIn("routes", p)
+
+    def test_compare_one_route_map_and_fuel_changes_share_one_call(self):
+        p = self.get(alternatives="true").json()
+        route, = p["routes"]
+        self.assertEqual(route["total_cost_usd"], "210.15")
+        page = self.client.get(p["map_url"])
+        self.assertContains(page, "Lowest cost")
+        svg = b"<svg" + page.content.split(b"<svg")[1].split(b"</svg>")[0] + b"</svg>"
+        labels = list(ElementTree.fromstring(svg).itertext())
+        self.assertIn("1  $90.15", labels)
+        self.assertIn("A  $120.00", labels)
+        prepaid = self.get(alternatives="true", initial_gallons="50").json()
+        self.assertEqual(prepaid["routes"][0]["total_cost_usd"], "30.05")
+        self.fetch.assert_called_once()
+        self.assertIn("&alternatives=true", self.fetch.call_args.args[0].full_url)
+
+    def test_compare_ranks_distinct_feasible_routes_by_spend_before_limiting(self):
+        def via(miles, latitude):
+            road = payload(miles)["routes"][0]
+            road["geometry"]["coordinates"].insert(1, [-95, latitude])
+            road["legs"][0]["annotation"]["distance"] = [miles * METERS_PER_MILE / 2] * 2
+            return road
+
+        # The 450 mile route via Far has cheaper fuel than the 400 mile route.
+        options = [via(800, 28), via(400, 27), via(450, 31), via(450, 31),
+                   via(410, 26), via(300, 29)]
+        self.fetch.return_value = BytesIO(json.dumps({"code": "Ok", "routes": options}).encode())
+        p = self.get(alternatives="true").json()
+        self.assertEqual([(r["distance_miles"], r["total_cost_usd"]) for r in p["routes"]],
+                         [(450, "112.50"), (300, "120.00"), (400, "160.00")])
+        self.assertEqual(p["routes"][0]["map"]["features"][1]["geometry"]["coordinates"], [-95, 31])
+        page = self.client.get(p["map_url"])
+        self.assertContains(page, 'type="radio"', count=3)
+        self.assertContains(page, "Lowest cost", count=1)
+        self.fetch.assert_called_once()
+
+    def test_compare_no_feasible_route(self):
+        self.fetch.return_value = BytesIO(json.dumps(payload(1100)).encode())
+        self.assertEqual(self.get(alternatives="true").status_code, 422)
 
     def test_prepaid_short_trip(self):
         self.fetch.return_value = BytesIO(json.dumps(payload(201.123)).encode())
@@ -92,7 +133,7 @@ class ApiTests(SimpleTestCase):
         self.assertEqual((r.json()["from_mile"], r.json()["available_miles"]), (0, 500))
 
     def test_bad_input_never_calls_router(self):
-        for changes in [{"start": ""}, {"start": "Toronto, ON"}, {"finish": "12345"},
+        for changes in [{"alternatives": "3"}, {"start": ""}, {"start": "Toronto, ON"}, {"finish": "12345"},
                         {"finish": "00000"}, {"start": "Alpha, TX, US"}, {"finish": "Beta"},
                         {"initial_gallons": "NaN"}, {"initial_gallons": "50.0001"},
                         {"initial_gallons": "-1"}, {"origin_price": "0"}, {"origin_price": "1e10"},

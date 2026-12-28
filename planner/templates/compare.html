@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ start }} to {{ finish }} · Compare fuel costs</title>
+<style>
+*{box-sizing:border-box}
+body{margin:auto;padding:2vw 3vw;max-width:1500px;color:#163537;background:#f8f9f6;font:16px/1.4 Arial,sans-serif;font-variant-numeric:tabular-nums}
+header,.row,label,section div{display:flex;align-items:center;gap:12px}
+header,.row,section div{justify-content:space-between}
+header{font-size:13px;letter-spacing:.13em;font-weight:bold;color:#006b64}
+a{color:#006b64;letter-spacing:0;text-underline-offset:3px}
+h1{font-size:clamp(24px,3.1vw,46px);letter-spacing:-.04em;line-height:1.2;margin:14px 0 24px}
+main{display:grid;grid-template-columns:minmax(0,1fr) 315px;gap:24px}
+figure{margin:0}svg{display:block;width:100%;background:#deecf1;border-radius:18px;border:1px solid #cbd9d6}
+.row,footer,small{font-size:14px;color:#506768}
+.row{margin-top:12px;flex-wrap:wrap}
+.choices label{padding:13px 14px;margin-bottom:10px;cursor:pointer;background:white;border-radius:12px;border:2px solid #dae2df}
+.choices label:has(:checked){border-color:var(--ink);background:color-mix(in srgb,var(--ink) 5%,white)}
+input{accent-color:var(--ink,#006b64);width:18px;height:18px;margin:0;cursor:pointer}
+label strong{color:var(--ink);font-size:18px}
+label b{margin-left:auto;font-size:22px;color:var(--ink)}
+small{display:block}em{display:block;font:700 12px Arial;text-transform:uppercase;letter-spacing:.06em;color:var(--ink);text-align:right}
+h2{font-size:18px;margin:20px 0 4px}section div{padding:9px 0;border-bottom:1px solid #dbe3df;font-size:15px}
+section{max-height:340px;overflow:auto}section span{overflow-wrap:anywhere}
+footer{border-top:1px solid #d6e2dd;margin-top:22px;padding-top:14px;line-height:1.7}
+.detail,main:has(#hide:checked) .amounts{display:none}
+{% for route in routes %}main:has(#r{{ forloop.counter }}:checked) .show{{ forloop.counter }}{display:block}
+{% endfor %}
+@media(max-width:850px){main{grid-template-columns:1fr;gap:10px}aside{display:contents}figure{grid-row:2}.choices label{margin:0}.choices{display:flex;gap:6px;flex-wrap:wrap}.choices label{flex:auto;padding:8px;margin:0;cursor:pointer;border:1px solid var(--ink);border-radius:9px}label b{font-size:18px}label strong{font-size:16px}}
+</style>
+<header>FUEL PLAN &nbsp; / &nbsp; {{ routes|length }} ROUTE{{ routes|length|pluralize:"S" }} <a href="{{ json_url }}">View JSON ↗</a></header>
+<h1>{{ start }} → {{ finish }}</h1>
+<main>
+<figure>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 560" role="img" aria-label="Routes from {{ start }} to {{ finish }} with dollars spent at each purchase on the selected route">
+{% for line in borders %}<polygon points="{{ line }}" fill="#eff2e8" stroke="#c5d1c7" stroke-width="1.5"/>{% endfor %}
+{% for state,x,y in labels %}<text x="{{ x }}" y="{{ y }}" fill="#84978d" font-size="17" letter-spacing="3" text-anchor="middle">{{ state }}</text>{% endfor %}
+<defs>{% for route in routes %}<polyline id="path{{ forloop.counter }}" points="{{ route.path }}"/>{% endfor %}</defs>
+<g fill="none" stroke-linejoin="round" stroke-linecap="round">
+{% for route in routes %}<use href="#path{{ forloop.counter }}" stroke="{{ route.color }}" stroke-width="4" stroke-dasharray="9 6"/>{% endfor %}
+{% for route in routes %}<g class="detail show{{ forloop.counter }}" stroke="{{ route.color }}">
+<use href="#path{{ forloop.counter }}" stroke="white" stroke-width="10"/>
+<use href="#path{{ forloop.counter }}" stroke-width="6"/>
+<g class="amounts">
+{% for label,x,y,a,b in route.markers %}{% if a != None %}<line x1="{{ x }}" y1="{{ y }}" x2="{{ a }}" y2="{{ b }}" stroke-width="1.8"/>{% endif %}
+<circle cx="{{ x }}" cy="{{ y }}" r="5.5" fill="{{ route.color }}" stroke="white" stroke-width="2"><title>{{ label }}</title></circle>{% endfor %}
+{% for label,x,y,a,b in route.markers %}{% if a != None %}<g transform="translate({{ a }},{{ b }})">
+<rect x="-56" y="-15" width="112" height="30" rx="8" stroke="white" stroke-width="2" fill="{{ route.color }}"/>
+<text y="5.5" text-anchor="middle" fill="white" stroke="none" font-weight="bold" font-size="16">{{ label }}</text></g>{% endif %}{% endfor %}
+</g></g>{% endfor %}
+</g>
+</svg>
+<div class="row"><span>Solid line · selected route &nbsp; / &nbsp; USD spent per stop</span><label><input id="hide" type="checkbox">Hide markers</label></div>
+</figure>
+<aside>
+<div class="choices">
+{% for route in routes %}<label style="--ink:{{ route.color }}">
+<input id="r{{ forloop.counter }}" type="radio" name="route" {% if forloop.first %}checked{% endif %}>
+<span><strong>Route {{ forloop.counter }}</strong><small>{{ route.distance_miles|floatformat:1 }} mi</small></span>
+<b>${{ route.total_cost_usd }}{% if forloop.first %}<em>Lowest cost</em>{% endif %}</b>
+</label>{% endfor %}
+</div>
+{% for route in routes %}<section class="detail show{{ forloop.counter }}">
+<h2>Fuel purchases</h2>
+<small>{{ route.gallons_bought|floatformat:2 }} gal bought · {{ route.stops|length }} en route stop{{ route.stops|length|pluralize }}</small>
+<div><span>A &nbsp; Departure</span><b>${{ route.origin_purchase.cost_usd }}</b></div>
+{% for stop in route.stops %}<div><span>{{ forloop.counter }} &nbsp; {{ stop.city }}, {{ stop.state }}</span><b>${{ stop.cost_usd }}</b></div>{% endfor %}
+</section>{% endfor %}
+</aside>
+</main>
+<footer>Lowest fuel cost among the feasible routes shown. Stops use projected city locations. Detours are excluded. Prepaid fuel is excluded from the bill.<br>
+OSRM / FOSSGIS · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL) · <a href="https://www.openstreetmap.org/fixthemap">Fix the map</a> · <a href="https://www.geonames.org/">GeoNames</a> (CC BY 4.0) · Natural Earth</footer>
+</html>

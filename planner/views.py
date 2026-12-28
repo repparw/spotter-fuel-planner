@@ -9,9 +9,9 @@ from django.views.decorators.http import require_GET
 
 from .fuel import PER_GALLON, Unreachable
 from .places import catalog
-from .plan import plan
+from .plan import plans
 from .routing import RoutingError
-from .drawing import drawing
+from .drawing import comparison, drawing
 
 
 def number(raw, places, field):
@@ -21,11 +21,13 @@ def number(raw, places, field):
 
 
 def inputs(query):
-    allowed = {"start", "finish", "initial_gallons", "origin_price", "format"}
+    allowed = {"start", "finish", "initial_gallons", "origin_price", "format", "alternatives"}
     if any(k not in allowed or len(v) != 1 for k, v in query.lists()):
         raise ValueError("Unknown or repeated parameter")
     if query.get("format", "json") not in ("json", "map"):
         raise ValueError("format must be json or map")
+    if query.get("alternatives", "false") not in ("true", "false"):
+        raise ValueError("alternatives must be true or false")
     locations = [query.get(k, "").strip() for k in ("start", "finish")]
     if not all(0 < len(s) <= 100 for s in locations):
         raise ValueError("Both start and finish are required (US City, ST or ZIP)")
@@ -42,6 +44,7 @@ def inputs(query):
 @require_GET
 def trip(request):
     q = request.GET
+    compare = q.get("alternatives") == "true"
     try:
         args = inputs(q)
     except ValueError as exc:
@@ -49,7 +52,7 @@ def trip(request):
     except FileNotFoundError:
         return JsonResponse({"error": "Local postal or fuel data missing. See README."}, status=503)
     try:
-        result, road = plan(*args)
+        options = plans(*args, alternatives=compare)
     except Unreachable as exc:
         return JsonResponse({"error": "No feasible plan in the modeled corridor",
                              "from_mile": exc.start / 1000, "to_mile": exc.end / 1000,
@@ -60,18 +63,32 @@ def trip(request):
             response["Retry-After"] = "2"
         return response
 
-    result.update(start=q["start"].strip(), finish=q["finish"].strip())
+    endpoints = dict(start=q["start"].strip(), finish=q["finish"].strip())
     if q.get("format") == "map":
-        return render(request, "map.html", {**result, **drawing(road, result["stops"]),
-                      "json_url": "?" + urlencode({**q.dict(), "format": "json"})})
-    result["map_url"] = request.path + "?" + urlencode({**q.dict(), "format": "map"})
+        context = {**endpoints, "json_url": "?" + urlencode({**q.dict(), "format": "json"})}
+        if compare:
+            return render(request, "compare.html", {**context, **comparison(options)})
+        result, road = options[0]
+        return render(request, "map.html", {**context, **result, **drawing(road, result["stops"])})
+
+    map_url = request.path + "?" + urlencode({**q.dict(), "format": "map"})
+    if compare:
+        body = {**endpoints, "map_url": map_url, "routes": [
+            {**result, "map": geojson(result, road)} for result, road in options
+        ]}
+    else:
+        result, road = options[0]
+        body = {**result, **endpoints, "map_url": map_url, "map": geojson(result, road)}
+    return JsonResponse(body, json_dumps_params={"separators": (",", ":")})
+
+
+def geojson(result, road):
     features = [{"type": "Feature", "geometry": {"type": "LineString", "coordinates": road.points},
                  "properties": {"miles": result["distance_miles"]}}]
     for idx, stop in enumerate(result["stops"], 1):
         features.append({"type": "Feature", "geometry": {"type": "Point", "coordinates": stop["route_point"]},
                          "properties": {"stop": idx, "opis": stop["opis"], "gallons": stop["gallons"]}})
-    result["map"] = {"type": "FeatureCollection", "features": features}
-    return JsonResponse(result, json_dumps_params={"separators": (",", ":")})
+    return {"type": "FeatureCollection", "features": features}
 
 
 urlpatterns = [path("api/route", trip)]

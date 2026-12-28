@@ -1,4 +1,4 @@
-"""One request per distinct pair, with process-local limits for a private demo."""
+"""One request per distinct pair and mode, with process-local limits for a private demo."""
 import json
 import math
 import os
@@ -24,12 +24,7 @@ class Route:
     miles: list   # cumulative road mileage, one value per vertex
 
 
-def decode(payload):
-    if payload.get("code") in ("NoRoute", "NoSegment"):
-        raise RoutingError("No driving route between these locations", 422)
-    if payload.get("code") != "Ok":
-        raise RoutingError("Routing provider rejected this route")
-    route = payload["routes"][0]
+def decode(route):
     points = route["geometry"]["coordinates"]
     lengths = route["legs"][0]["annotation"]["distance"]
     if len(points) < 2 or len(lengths) != len(points) - 1:
@@ -51,12 +46,14 @@ def decode(payload):
 _next_request = 0.0
 
 
-def route(start, finish):
+def routes(start, finish, alternatives):
     global _next_request
     if time.monotonic() < _next_request:
         raise RoutingError("Please wait one second before another route", 429)
     coords = ";".join(f"{lon:.6f},{lat:.6f}" for lon, lat in (start, finish))
     url = f"{BASE}/route/v1/driving/{coords}?overview=full&geometries=geojson&annotations=distance&radiuses=8000;8000"
+    if alternatives:
+        url += "&alternatives=true"
     request = Request(url, headers={"User-Agent": "FuelRouteStudy/1.0 (private local Django demo)"})
     _next_request = time.monotonic() + 1.05
     try:
@@ -69,7 +66,15 @@ def route(start, finish):
                 raise RoutingError("Routing service unavailable") from error
             response = error  # OSRM returns NoRoute/NoSegment in the 400 body.
         with response:
-            return decode(json.loads(response.read(16 * 1024 * 1024)))
+            payload = json.loads(response.read(16 * 1024 * 1024))
+        if payload.get("code") in ("NoRoute", "NoSegment"):
+            raise RoutingError("No driving route between these locations", 422)
+        if payload.get("code") != "Ok":
+            raise RoutingError("Routing provider rejected this route")
+        options = payload["routes"]
+        if not isinstance(options, list) or not options:
+            raise ValueError("Missing routes")
+        return [decode(item) for item in (options if alternatives else options[:1])]
     except TimeoutError as error:
         raise RoutingError("Router timed out", 504) from error
     except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, ZeroDivisionError) as error:
